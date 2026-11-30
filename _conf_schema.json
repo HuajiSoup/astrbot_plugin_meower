@@ -1,0 +1,36 @@
+{
+  "github_repos": {
+    "type": "template_list",
+    "description": "要 check 的 GitHub 仓库",
+    "hint": "在此添加 /check 指令需要检查的仓库。每一项填写一个显示名称和仓库地址，地址支持完整 URL（https://github.com/owner/repo）或简写（owner/repo）。",
+    "default": [],
+    "templates": {
+      "repo": {
+        "name": "GitHub 仓库",
+        "hint": "填写仓库的显示名称与地址",
+        "display_item": "name",
+        "hide_hint_in_list": true,
+        "items": {
+          "name": {
+            "description": "显示名称",
+            "hint": "在 /check 结果中展示的名字，可自定义，例如「AstrBot 主仓库」",
+            "type": "string",
+            "default": ""
+          },
+          "url": {
+            "description": "仓库地址",
+            "hint": "例如 https://github.com/AstrBotDevs/AstrBot，也可以直接写 AstrBotDevs/AstrBot",
+            "type": "string",
+            "default": ""
+          }
+        }
+      }
+    }
+  },
+  "github_token": {
+    "type": "string",
+    "description": "GitHub Personal Access Token（可选）",
+    "hint": "留空时使用匿名请求，GitHub 限制为每 IP 每小时 60 次；填写后可提升到每小时 5000 次。只需最基础的 public 只读权限（classic token 可不勾选任何 scope）。",
+    "default": ""
+  }
+}

@@ -1,7 +1,8 @@
 from astrbot.api.event import filter, AstrMessageEvent, MessageEventResult
 from astrbot.api.star import Context, Star, register
-from astrbot.api import logger
+from astrbot.api import logger, AstrBotConfig
 
+import asyncio
 import random
 import aiohttp
 import re
@@ -32,8 +33,9 @@ async def urlAccessible(session: aiohttp.ClientSession, url: str, timeout: int =
 
 @register("astrbot_plugin_meower", "HuajiSoup", "AstrBot Meower 插件，纯粹用来测试。", "0.0.3")
 class MyPlugin(Star):
-    def __init__(self, context: Context):
+    def __init__(self, context: Context, config: AstrBotConfig | None = None):
         super().__init__(context)
+        self.config = config
 
     async def initialize(self):
         """可选择实现异步的插件初始化方法，当实例化该插件类之后会自动调用该方法。"""
@@ -120,7 +122,7 @@ class MyPlugin(Star):
 
         try:
             async with aiohttp.ClientSession(headers=headers) as session:
-                async with session.get(url, timeout=15) as response:
+                async with session.get(url) as response:
                     if (response.status != 200):
                         logger.error(f"GET失败，状态码：{response.status}")
                         yield event.plain_result("555，滑稽水怪搜索失败了喵")
@@ -154,6 +156,133 @@ class MyPlugin(Star):
         except Exception as e:
             logger.error(f"插件运行出现异常，报错信息如下：{e}")
             yield event.plain_result("555，滑稽水怪被玩坏了喵")
+
+    async def _fetch_repo_status(
+        self,
+        session: aiohttp.ClientSession,
+        name: str,
+        url: str,
+    ) -> str:
+        """Fetch the latest commit message and total commit count for one repo.
+
+        Args:
+            session: The shared aiohttp session used for the request.
+            name: The user-configured display name for the repository.
+            url: The repository URL (``https://github.com/owner/repo``) or the
+                shorthand ``owner/repo``.
+
+        Returns:
+            A single formatted text block describing the repository status, or
+            an error line when the repository cannot be resolved or queried.
+        """
+        # Accept both a full URL and the "owner/repo" shorthand.
+        match = re.search(r"github\.com/([^/\s]+)/([^/\s#?]+)", url)
+        if match:
+            owner, repo = match.group(1), match.group(2)
+        else:
+            shorthand = re.match(r"^\s*([^/\s]+)/([^/\s]+)\s*$", url)
+            if not shorthand:
+                return f"📦 {name}\n  ⚠️ 无法解析仓库地址：{url}"
+            owner, repo = shorthand.group(1), shorthand.group(2)
+
+        if repo.endswith(".git"):
+            repo = repo[:-4]
+
+        display_name = name or f"{owner}/{repo}"
+        api_url = f"https://api.github.com/repos/{owner}/{repo}/commits?per_page=1"
+        try:
+            async with session.get(api_url) as response:
+                if response.status == 403:
+                    remaining = response.headers.get("X-RateLimit-Remaining")
+                    if remaining == "0":
+                        return (
+                            f"📦 {display_name} ({owner}/{repo})\n"
+                            f"  ⚠️ GitHub API 速率限制已用尽，请稍后再试或配置 Token"
+                        )
+                    return (
+                        f"📦 {display_name} ({owner}/{repo})\n"
+                        f"  ⚠️ 访问被拒绝 (403)"
+                    )
+                if response.status == 404:
+                    return f"📦 {display_name} ({owner}/{repo})\n  ⚠️ 仓库不存在或为私有 (404)"
+                if response.status != 200:
+                    return (
+                        f"📦 {display_name} ({owner}/{repo})\n"
+                        f"  ⚠️ 请求失败，状态码：{response.status}"
+                    )
+
+                commits = await response.json(content_type=None)
+                if not commits:
+                    return f"📦 {display_name} ({owner}/{repo})\n  🕳️ 该仓库还没有任何提交"
+
+                # Total commit count comes from the rel="last" page number in
+                # the Link header, since GitHub has no direct count field.
+                total = "?"
+                link_header = response.headers.get("Link", "")
+                last_match = re.search(r'[?&]page=(\d+)>;\s*rel="last"', link_header)
+                if last_match:
+                    total = last_match.group(1)
+
+                latest = commits[0]
+                commit = latest.get("commit", {})
+                message = (commit.get("message") or "").strip()
+                first_line = message.split("\n", 1)[0] if message else "(无提交信息)"
+
+                lines = [
+                    f"📦 {display_name} ({owner}/{repo})",
+                    f"  📝 LATEST: {first_line}",
+                    f"  🔢 TOTAL: {total}",
+                ]
+                return "\n".join(lines)
+        except asyncio.TimeoutError:
+            return f"📦 {display_name} ({owner}/{repo})\n  ⚠️ 请求超时"
+        except aiohttp.ClientError as e:
+            logger.error(f"检查仓库 {owner}/{repo} 时网络异常：{e}")
+            return f"📦 {display_name} ({owner}/{repo})\n  ⚠️ 网络请求异常"
+        except Exception as e:
+            logger.error(f"检查仓库 {owner}/{repo} 时出现异常：{e}")
+            return f"📦 {display_name} ({owner}/{repo})\n  ⚠️ 检查失败：{e}"
+
+    @filter.command("check", alias={"检查仓库"})
+    async def check_github(self, event: AstrMessageEvent):
+        """检查所有已配置 GitHub 仓库的最新提交与总提交数。"""
+        if self.config is None:
+            yield event.plain_result("滑稽水怪还没有配置文件喵，无法检查仓库")
+            return
+
+        repos = self.config.get("github_repos", []) or []
+        if not repos:
+            yield event.plain_result(
+                "还没有配置任何要 check 的仓库喵，去插件设置里添加一下吧～"
+            )
+            return
+
+        token = (self.config.get("github_token", "") or "").strip()
+        api_headers = {
+            "User-Agent": "astrbot-plugin-meower",
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+        }
+        if token:
+            api_headers["Authorization"] = f"Bearer {token}"
+
+        timeout = aiohttp.ClientTimeout(total=20)
+        async with aiohttp.ClientSession(headers=api_headers, timeout=timeout) as session:
+            results = await asyncio.gather(
+                *(
+                    self._fetch_repo_status(
+                        session,
+                        repo.get("name", ""),
+                        repo.get("url", ""),
+                    )
+                    for repo in repos
+                    if isinstance(repo, dict)
+                )
+            )
+
+        header = f"🔍 滑稽水怪检查了 {len(results)} 个仓库喵：\n"
+        body = "\n\n".join(results)
+        yield event.plain_result(header + body)
 
     # @filter.command("helloworld")
     # async def helloworld(self, event: AstrMessageEvent):
