@@ -133,8 +133,9 @@ class MyPlugin(Star):
         """Save named message images or recall an image by its name."""
         message = event.get_messages()
         message_text = event.get_message_str() or ""
-        save_match = re.search(r"^\s*这是\s*(.+?)\s*[。！!？?]*\s*$", message_text)
-        label = save_match.group(1).strip(" \t\r\n。！!？?") if save_match else ""
+
+        save_match = re.search(r"^\s*这是\s*(.+?)\s*$", message_text)
+        label = save_match.group(1).strip(" \t\r\n") if save_match else ""
         event.stop_event()
 
         if save_match:
@@ -170,9 +171,9 @@ class MyPlugin(Star):
             yield event.plain_result("！？滚木？！")
             return
 
-        send_match = re.search(r"^\s*发\s*(.+?)\s*[。！!？?]*\s*$", message_text)
+        send_match = re.search(r"^\s*发\s*(.+?)\s*$", message_text)
         requested_label = (
-            send_match.group(1).strip(" \t\r\n。！!？?") if send_match else ""
+            send_match.group(1).strip(" \t\r\n") if send_match else ""
         )
         if not requested_label:
             return
