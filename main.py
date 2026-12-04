@@ -4,7 +4,7 @@ from pathlib import Path
 
 import aiohttp
 
-from astrbot.api import AstrBotConfig, logger
+from astrbot.api import AstrBotConfig, logger, message_components as msg_comp
 from astrbot.api.event import AstrMessageEvent, filter
 from astrbot.api.message_components import Image, Reply
 from astrbot.api.star import Context, Star, StarTools, register
@@ -135,7 +135,7 @@ class MyPlugin(Star):
         message_text = event.get_message_str() or ""
 
         save_match = re.search(r"^\s*这是\s*(.+?)\s*$", message_text)
-        label = save_match.group(1).strip(" \t\r\n") if save_match else ""
+        save_label = save_match.group(1).strip(" \t\r\n") if save_match else ""
         event.stop_event()
 
         if save_match:
@@ -152,37 +152,41 @@ class MyPlugin(Star):
 
             if len(selected_images) >= 9:
                 selected_images = selected_images[0:9]
-            if label and selected_images:
+            if save_label and selected_images:
                 saved_count = await images.save_images(
                     self.image_data_dir,
-                    label,
+                    save_label,
                     selected_images,
                 )
                 if saved_count:
                     yield event.plain_result(
-                        f"这{'张' if saved_count == 1 else '些'}图是{label} ✍️✍️✍️"
+                        f"这{'张' if saved_count == 1 else '些'}图是{save_label} ✍️✍️✍️"
                     )
                 else:
                     yield event.plain_result("没看到图喵~")
                 return
-            if label:
+            if save_label:
                 yield event.plain_result("没看到图喵")
                 return
             yield event.plain_result("！？滚木？！")
             return
 
         send_match = re.search(r"^\s*发\s*(.+?)\s*$", message_text)
-        requested_label = (
-            send_match.group(1).strip(" \t\r\n") if send_match else ""
-        )
+        requested_label = send_match.group(1).strip(" \t\r\n") if send_match else ""
+
         if not requested_label:
             return
 
         matched_image = images.next_image(self.image_data_dir, requested_label)
         event.stop_event()
         if matched_image is None:
-            yield event.plain_result(f"不知道{label}是啥喵~")
+            yield event.plain_result(f"好像被玩坏了喵~")
             return
+        if not matched_image[0]:
+            yield event.chain_result([
+                msg_comp.Plain(f"没找到{requested_label}喵，随便发一张吧喵"),
+                msg_comp.Image.fromFileSystem(matched_image[1])
+            ])
         yield event.image_result(str(matched_image[1]))
 
     # @filter.command("helloworld")

@@ -3,6 +3,7 @@
 import difflib
 import hashlib
 import json
+import random
 import re
 import shutil
 import uuid
@@ -110,8 +111,20 @@ def next_image(data_dir: Path, requested_label: str) -> tuple[str, Path] | None:
     label_by_normalized = {label.casefold(): label for label in index}
     matched_label = label_by_normalized.get(normalized_label)
     if matched_label is None:
+        overlapping_labels = [
+            label for label in index if set(normalized_label) & set(label.casefold())
+        ]
+        if not overlapping_labels:
+            available_images = [
+                data_dir / file_path
+                for label, entry in index.items()
+                for file_path in entry.get("files", [])
+                if (data_dir / file_path).is_file()
+            ]
+            return ("", random.choice(available_images)) if available_images else None
+
         matched_label = max(
-            index,
+            overlapping_labels,
             key=lambda label: difflib.SequenceMatcher(
                 None,
                 normalized_label,
